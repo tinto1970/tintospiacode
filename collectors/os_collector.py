@@ -4,7 +4,7 @@ OS monitoring collector.
 Monitors disk usage and service/process status on remote hosts.
 
   type: windows  — WinRM (pywinrm, NTLM) + PowerShell script
-  type: truenas  — TrueNAS SCALE/CORE REST API (HTTPS Basic auth)
+  type: truenas  — TrueNAS SCALE WebSocket API (wss://host/api/current, JSON-RPC 2.0)
   type: linux    — SSH (paramiko) + shell commands
 """
 
@@ -226,53 +226,78 @@ $result | ConvertTo-Json -Depth 4
     # ------------------------------------------------------------------
 
     def _collect_truenas(self, cfg: dict, checks: list, entry: dict):
-        base     = f"https://{cfg['host']}"
-        auth     = (cfg["username"], cfg["password"])
-        ssl      = cfg.get("verify_ssl", False)
+        import asyncio
+        import ssl as ssl_mod
+        import websockets
 
-        if not ssl:
-            urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
-
-        def get(path):
-            r = requests.get(f"{base}/api/v2.0/{path}", auth=auth, verify=ssl, timeout=self.timeout)
-            r.raise_for_status()
-            return r.json()
+        host      = cfg["host"]
+        username  = cfg["username"]
+        password  = cfg["password"]
+        verify    = cfg.get("verify_ssl", False)
 
         want_disk    = any(_check_type(c) == "disk"    for c in checks)
         want_service = any(_check_type(c) == "service" for c in checks)
         svc_names    = [c["name"] for c in checks if isinstance(c, dict) and _check_type(c) == "service" and "name" in c]
 
-        if want_disk:
-            pools = get("pool")
-            for pool in pools:
-                if not isinstance(pool, dict):
-                    continue
-                total = int(pool.get("size", 0))
-                alloc = int(pool.get("allocated", 0))
-                free  = int(pool.get("free", 0))
-                entry["disk"].append({
-                    "mount":    f"/{pool['name']}",
-                    "label":    f"ZFS pool ({pool.get('status', '')})",
-                    "total_gb": round(total / 1024**3, 1),
-                    "used_gb":  round(alloc / 1024**3, 1),
-                    "free_gb":  round(free  / 1024**3, 1),
-                    "pct_used": round(alloc / total * 100) if total else 0,
-                })
+        async def _ws_collect():
+            ctx = ssl_mod.create_default_context()
+            if not verify:
+                ctx.check_hostname = False
+                ctx.verify_mode    = ssl_mod.CERT_NONE
 
-        if want_service:
-            all_svcs = get("service")
-            if svc_names:
-                # filter to requested names
-                all_svcs = [s for s in all_svcs if s.get("service", "") in svc_names]
-            for s in all_svcs:
-                ok = s.get("state", "") == "RUNNING"
-                entry["services"].append({
-                    "name":    s.get("service", ""),
-                    "display": s.get("service", ""),
-                    "status":  s.get("state", ""),
-                    "ok":      ok,
-                })
-            logger.debug("OS TrueNAS: %d services", len(entry["services"]))
+            _id = 0
+
+            def next_id():
+                nonlocal _id
+                _id += 1
+                return _id
+
+            async with websockets.connect(
+                f"wss://{host}/api/current",
+                ssl=ctx,
+                open_timeout=self.timeout,
+                close_timeout=5,
+            ) as ws:
+                async def call(method, params=None):
+                    msg = {"jsonrpc": "2.0", "id": next_id(), "method": method, "params": params or []}
+                    await ws.send(json.dumps(msg))
+                    resp = json.loads(await ws.recv())
+                    if "error" in resp:
+                        raise RuntimeError(f"TrueNAS WS error: {resp['error']}")
+                    return resp.get("result")
+
+                await call("auth.login", [username, password])
+
+                if want_disk:
+                    pools = await call("pool.query", [[]])
+                    for pool in (pools or []):
+                        total = int(pool.get("size", 0))
+                        alloc = int(pool.get("allocated", 0))
+                        free  = int(pool.get("free", 0))
+                        entry["disk"].append({
+                            "mount":    f"/{pool['name']}",
+                            "label":    f"ZFS pool ({pool.get('status', '')})",
+                            "total_gb": round(total / 1024**3, 1),
+                            "used_gb":  round(alloc / 1024**3, 1),
+                            "free_gb":  round(free  / 1024**3, 1),
+                            "pct_used": round(alloc / total * 100) if total else 0,
+                        })
+
+                if want_service:
+                    all_svcs = await call("service.query", [[]])
+                    if svc_names:
+                        all_svcs = [s for s in (all_svcs or []) if s.get("service", "") in svc_names]
+                    for s in (all_svcs or []):
+                        ok = s.get("state", "") == "RUNNING"
+                        entry["services"].append({
+                            "name":    s.get("service", ""),
+                            "display": s.get("service", ""),
+                            "status":  s.get("state", ""),
+                            "ok":      ok,
+                        })
+                    logger.debug("OS TrueNAS: %d services", len(entry["services"]))
+
+        asyncio.run(_ws_collect())
 
     # ------------------------------------------------------------------
     # Linux via SSH
