@@ -45,20 +45,13 @@ class HugoGenerator:
         logger.info("Hugo: generating data files")
 
         if "veeam" in results:
-            self._write("veeam/server_metrics.json", results["veeam"].get("server_metrics", {}))
-            self._write("veeam/server_info.json", {
-                "host": results["veeam"].get("host", ""),
-                **results["veeam"].get("server_info", {}),
-            })
-            self._write("veeam/jobs.json", results["veeam"].get("jobs", []))
-            self._write("veeam/backup_sessions.json", results["veeam"].get("backup_sessions", []))
-            self._write("veeam/restore_points.json", results["veeam"].get("restore_points", {}))
-            self._write("veeam/sessions.json", results["veeam"].get("sessions", []))
-            self._write("veeam/repositories.json", results["veeam"].get("repositories", []))
-            self._write("veeam/scale_out_repositories.json", results["veeam"].get("scale_out_repositories", []))
-            self._write("veeam/proxies.json", results["veeam"].get("proxies", []))
-            self._write("veeam/managed_servers.json", results["veeam"].get("managed_servers", []))
-            self._write("veeam/malware_events.json", results["veeam"].get("malware_events", []))
+            veeam = results["veeam"]
+            if "servers" in veeam:
+                servers_list = veeam["servers"]
+            else:
+                # Legacy single-server result — wrap in a list
+                servers_list = [veeam]
+            self._write("veeam/servers.json", servers_list)
 
         if "proxmox" in results:
             self._write("proxmox/nodes.json", results["proxmox"].get("nodes", []))
@@ -119,20 +112,9 @@ class HugoGenerator:
         demo_generator = HugoGenerator(demo_site_path)
 
         if "veeam" in results:
-            demo_generator._write("veeam/server_metrics.json", results["veeam"].get("server_metrics", {}))
-            demo_generator._write("veeam/server_info.json", {
-                "host": results["veeam"].get("host", ""),
-                **results["veeam"].get("server_info", {}),
-            })
-            demo_generator._write("veeam/jobs.json", results["veeam"].get("jobs", []))
-            demo_generator._write("veeam/backup_sessions.json", results["veeam"].get("backup_sessions", []))
-            demo_generator._write("veeam/restore_points.json", results["veeam"].get("restore_points", {}))
-            demo_generator._write("veeam/sessions.json", results["veeam"].get("sessions", []))
-            demo_generator._write("veeam/repositories.json", results["veeam"].get("repositories", []))
-            demo_generator._write("veeam/scale_out_repositories.json", results["veeam"].get("scale_out_repositories", []))
-            demo_generator._write("veeam/proxies.json", results["veeam"].get("proxies", []))
-            demo_generator._write("veeam/managed_servers.json", results["veeam"].get("managed_servers", []))
-            demo_generator._write("veeam/malware_events.json", results["veeam"].get("malware_events", []))
+            veeam = results["veeam"]
+            demo_generator._write("veeam/servers.json",
+                                  veeam["servers"] if "servers" in veeam else [veeam])
 
         if "proxmox" in results:
             demo_generator._write("proxmox/nodes.json", results["proxmox"].get("nodes", []))

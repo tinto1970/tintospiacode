@@ -69,10 +69,31 @@ def run_collectors(config: dict) -> dict:
             continue
         try:
             if name == "veeam":
-                collector = cls(cfg, relay_config=relay_cfg if relay_cfg else None)
+                servers = cfg.get("servers", [])
+                if servers:
+                    # Multi-server mode: collect from each server in the list
+                    server_results = []
+                    for srv_cfg in servers:
+                        if not srv_cfg.get("enabled", True):
+                            continue
+                        relay_name = srv_cfg.get("relay", "")
+                        srv_relay = collectors_cfg.get(relay_name, {}) if relay_name else relay_cfg
+                        try:
+                            collector = cls(srv_cfg, relay_config=srv_relay if srv_relay else None)
+                            server_results.append(collector.collect())
+                        except Exception as exc:
+                            logger.error("Veeam server '%s' raised an exception: %s",
+                                         srv_cfg.get("host", "?"), exc)
+                            server_results.append({"host": srv_cfg.get("host", ""), "error": str(exc)})
+                    results["veeam"] = {"servers": server_results}
+                else:
+                    # Legacy single-server mode
+                    collector = cls(cfg, relay_config=relay_cfg if relay_cfg else None)
+                    results["veeam"] = collector.collect()
             else:
                 collector = cls(cfg)
-            results[name] = collector.collect()
+            if name != "veeam":
+                results[name] = collector.collect()
         except Exception as exc:
             logger.error("Collector '%s' raised an exception: %s", name, exc)
             results[name] = {"error": str(exc)}
