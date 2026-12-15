@@ -53,10 +53,13 @@ def _normalise_ps_jobs(raw: list) -> list:
 
 class VeeamCollector:
     def __init__(self, config: dict, relay_config: dict = None):
-        self.host = config["host"].rstrip("/")
-        self.username = config["username"]
-        self.password = config["password"]
+        self.host = config.get("host", "").rstrip("/")
+        self.username = config.get("username", "")
+        self.password = config.get("password", "")
         self.verify_ssl = config.get("verify_ssl", False)
+        # metrics_only: skip REST API login, collect only Prometheus metrics (e.g. repository servers)
+        self.metrics_only = config.get("metrics_only", False)
+        self._display_name = config.get("name", "")
         # WinRM: run PS directly on the Veeam server (port 5985, no SSL)
         self.winrm_enabled = config.get("winrm_enabled", True)
         # Path to the JSON file produced by Export-VeeamJobs.ps1.
@@ -118,6 +121,23 @@ class VeeamCollector:
     def collect(self) -> dict:
         logger.info("Veeam: starting collection")
         try:
+            if self.metrics_only:
+                host = self._display_name or re.sub(r"^https?://", "", self._metrics_url).split(":")[0].split("/")[0]
+                logger.info("Veeam: metrics-only mode for %s", host)
+                return {
+                    "host": host,
+                    "server_metrics": self._collect_server_metrics(),
+                    "server_info": {},
+                    "jobs": [],
+                    "backup_sessions": [],
+                    "sessions": [],
+                    "restore_points": {},
+                    "repositories": [],
+                    "scale_out_repositories": [],
+                    "proxies": [],
+                    "managed_servers": [],
+                    "malware_events": [],
+                }
             self._login()
             host = re.sub(r"^https?://", "", self.host).split(":")[0]
             return {
