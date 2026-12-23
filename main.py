@@ -77,7 +77,7 @@ def run_collectors(config: dict) -> dict:
                         if not srv_cfg.get("enabled", True):
                             continue
                         relay_name = srv_cfg.get("relay", "")
-                        srv_relay = collectors_cfg.get(relay_name, {}) if relay_name else relay_cfg
+                        srv_relay = collectors_cfg.get(relay_name, {}) if relay_name else {}
                         try:
                             collector = cls(srv_cfg, relay_config=srv_relay if srv_relay else None)
                             server_results.append(collector.collect())
